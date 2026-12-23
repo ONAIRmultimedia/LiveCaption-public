@@ -1,0 +1,41 @@
+# Convierte el modelo de gallego al formato de whisper.cpp y lo publica en «Releases».
+# Solo publica si el archivo resultante es idéntico (SHA-256) al que se probó en LiveCaption.
+# Se lanza al cambiar modelos/gallego/PEDIDO.txt. Toni Escoda · ONAIR multimedia
+name: modelo-gallego
+on:
+  push:
+    paths: ['modelos/gallego/PEDIDO.txt']
+permissions:
+  contents: write
+env:
+  CARPETA: modelos/gallego
+  REPO_HF: mozilla-ai/whisper-large-v3-turbo-gl
+  NOMBRE: ggml-gl-mozilla-turbo-q8_0.bin
+  WHISPER_CPP: c331e9ca30b539cb5104150cabd654b6d6cd011c
+  SHA_PROBADO: d9443de780aea4283a4bd15e22b77487468deaa97135f2622f43ff83b99e6067
+  ETIQUETA: modelo-gallego-1
+  TITULO: Modelo de transcripción en gallego
+jobs:
+  convertir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hacer sitio en el disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo fallocate -l 6G /mnt/swap2 && sudo chmod 600 /mnt/swap2 && sudo mkswap /mnt/swap2 >/dev/null && sudo swapon /mnt/swap2 || true
+      - name: Convertir
+        run: bash modelos/convertir.sh "$REPO_HF" "$WHISPER_CPP" "$RUNNER_TEMP/salida/$NOMBRE"
+      - name: Comprobar que es el mismo archivo que se probó
+        run: |
+          cd "$RUNNER_TEMP/salida"
+          echo "$SHA_PROBADO  $NOMBRE" | sha256sum -c -
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$CARPETA/AVISO.md" "$CARPETA/LICENSE" "$RUNNER_TEMP/salida/"
+          cd "$RUNNER_TEMP/salida"
+          gh release view "$ETIQUETA" -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$ETIQUETA" -R "${{ github.repository }}" --title "$TITULO" --notes "$NOMBRE · SHA-256 $SHA_PROBADO · origen y licencia (Apache-2.0): $CARPETA/AVISO.md"
+          gh release upload "$ETIQUETA" -R "${{ github.repository }}" --clobber "$NOMBRE" "$NOMBRE.sha256" AVISO.md LICENSE

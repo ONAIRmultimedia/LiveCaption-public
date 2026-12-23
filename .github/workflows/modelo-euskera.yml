@@ -8,11 +8,13 @@ on:
 permissions:
   contents: write
 env:
+  CARPETA: modelos/euskera
   REPO_HF: xezpeleta/whisper-large-v3-eu
   NOMBRE: ggml-large-v3-eu-q8_0.bin
   WHISPER_CPP: c331e9ca30b539cb5104150cabd654b6d6cd011c
   SHA_PROBADO: 56e1b4c6e076e188824d2c4b404f4a537bfe0de4c57468108f8e4c927c7e08c9
   ETIQUETA: modelo-euskera-1
+  TITULO: Modelo de transcripción en euskera
 jobs:
   convertir:
     runs-on: ubuntu-latest
@@ -24,33 +26,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
           sudo fallocate -l 6G /mnt/swap2 && sudo chmod 600 /mnt/swap2 && sudo mkswap /mnt/swap2 >/dev/null && sudo swapon /mnt/swap2 || true
       - name: Convertir
-        run: |
-          set -euo pipefail
-          T="$RUNNER_TEMP/conv"; SAL="$RUNNER_TEMP/salida"; mkdir -p "$T" "$SAL"
-          python3 -m pip install -q --upgrade pip
-          python3 -m pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-          python3 -m pip install -q "transformers>=4.44" numpy safetensors "huggingface_hub>=0.24"
-          git init -q "$T/w" && git -C "$T/w" fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp "$WHISPER_CPP" && git -C "$T/w" checkout -q FETCH_HEAD
-          git clone -q --depth 1 https://github.com/openai/whisper "$T/o"
-          python3 - "$REPO_HF" "$T/m" <<'PY'
-          import sys, os
-          from huggingface_hub import snapshot_download, hf_hub_download
-          repo, dest = sys.argv[1], sys.argv[2]
-          snapshot_download(repo, local_dir=dest, allow_patterns=["*.json", "*.safetensors", "*.bin", "*.txt"])
-          for f in ("vocab.json", "added_tokens.json"):
-              if not os.path.exists(os.path.join(dest, f)):
-                  hf_hub_download("openai/whisper-large-v3", f, local_dir=dest)
-          PY
-          sed -i 's/WhisperForConditionalGeneration.from_pretrained(dir_model)/WhisperForConditionalGeneration.from_pretrained(dir_model, torch_dtype=torch.float16, low_cpu_mem_usage=True)/' "$T/w/models/convert-h5-to-ggml.py"
-          grep -q "torch_dtype=torch.float16" "$T/w/models/convert-h5-to-ggml.py"
-          mkdir -p "$T/g"
-          python3 "$T/w/models/convert-h5-to-ggml.py" "$T/m" "$T/o" "$T/g"
-          rm -rf "$T/m"
-          cmake -S "$T/w" -B "$T/w/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-          cmake --build "$T/w/build" -j 4 --config Release >/dev/null
-          Q="$(find "$T/w/build/bin" -name '*quantize*' -type f | head -1)"
-          "$Q" "$T/g/ggml-model.bin" "$SAL/$NOMBRE" q8_0 | tail -3
-          cd "$SAL" && sha256sum "$NOMBRE" | tee "$NOMBRE.sha256" && ls -la
+        run: bash modelos/convertir.sh "$REPO_HF" "$WHISPER_CPP" "$RUNNER_TEMP/salida/$NOMBRE"
       - name: Comprobar que es el mismo archivo que se probó
         run: |
           cd "$RUNNER_TEMP/salida"
@@ -59,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp modelos/euskera/AVISO.md modelos/euskera/LICENSE "$RUNNER_TEMP/salida/"
+          cp "$CARPETA/AVISO.md" "$CARPETA/LICENSE" "$RUNNER_TEMP/salida/"
           cd "$RUNNER_TEMP/salida"
-          gh release view "$ETIQUETA" -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$ETIQUETA" -R "${{ github.repository }}" --title "Modelo de transcripción en euskera" --notes "ggml-large-v3-eu-q8_0.bin · SHA-256 $SHA_PROBADO · origen y licencia (Apache-2.0): modelos/euskera/AVISO.md"
+          gh release view "$ETIQUETA" -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$ETIQUETA" -R "${{ github.repository }}" --title "$TITULO" --notes "$NOMBRE · SHA-256 $SHA_PROBADO · origen y licencia (Apache-2.0): $CARPETA/AVISO.md"
           gh release upload "$ETIQUETA" -R "${{ github.repository }}" --clobber "$NOMBRE" "$NOMBRE.sha256" AVISO.md LICENSE
